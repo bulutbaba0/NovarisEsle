@@ -1,0 +1,16 @@
+# Bot klasorunun tam yolu (ornek: C:/Users/Bulut/Desktop/novaris-bot)
+# Bos birakilirsa eklenti kendi klasoru icindeki link_codes.json ve links.json dosyalarini kullanir.
+bot-directory: ""
+
+# Kod uzunlugu (sadece rakam) ve gecerlilik suresi (saniye)
+code-digits: 6
+code-expire-seconds: 300
+
+# Esleme tamamlandiginda oyuncu cevrimiciyse calistirilacak konsol komutlari
+# Kullanilabilir degiskenler: %player%, %discord_id%
+reward-commands:
+  - "give %player% diamond 5"
+
+# Esleme kaldirildiginda calistirilacak istege bagli konsol komutlari
+# Kullanilabilir degiskenler: %player%, %discord_id%
+unlink-commands: []
