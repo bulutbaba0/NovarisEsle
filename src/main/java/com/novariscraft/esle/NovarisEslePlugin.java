@@ -239,14 +239,15 @@ public class NovarisEslePlugin extends JavaPlugin {
         writeJsonObject(linksFile, linksObj);
         notifiedLinks.remove(mcKey);
 
-        String finalDiscordId = linkedDiscordId != null ? linkedDiscordId : "";
-        String finalPlayerName = player.getName();
+        final boolean hadLink = linkedDiscordId != null;
+        final String finalDiscordId = linkedDiscordId != null ? linkedDiscordId : "";
+        final String finalPlayerName = player.getName();
 
         Bukkit.getScheduler().runTask(this, () -> {
             if (player.isOnline()) {
                 player.sendMessage(Component.text("Discord hesap eslemen basariyla kaldirildi.", NamedTextColor.GREEN));
             }
-            if (linkedDiscordId != null && unlinkCommands != null) {
+            if (hadLink && unlinkCommands != null) {
                 for (String rawCmd : unlinkCommands) {
                     if (rawCmd == null || rawCmd.isBlank()) continue;
                     String cmd = rawCmd
