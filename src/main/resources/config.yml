@@ -2,6 +2,10 @@
 # Bos birakilirsa eklenti kendi klasoru icindeki link_codes.json ve links.json dosyalarini kullanir.
 bot-directory: ""
 
+# Discord bot bilgileri (Secenek 2 koprusu icin)
+discord-token: "BURAYA_DISCORD_BOT_TOKEN_GIR"
+link-channel-id: "BURAYA_HESAP_ESLEME_KANAL_ID_GIR"
+
 # Kod uzunlugu (sadece rakam) ve gecerlilik suresi (saniye)
 code-digits: 6
 code-expire-seconds: 300
