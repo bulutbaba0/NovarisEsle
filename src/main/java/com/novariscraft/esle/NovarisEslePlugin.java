@@ -2,6 +2,7 @@ package com.novariscraft.esle;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -16,10 +17,15 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,10 +36,17 @@ public class NovarisEslePlugin extends JavaPlugin {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String DISCORD_API_BASE = "https://discord.com/api/v10";
 
     private final Map<String, String> notifiedLinks = new ConcurrentHashMap<>();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+
     private File codesFile;
     private File linksFile;
+    private String discordToken;
+    private String linkChannelId;
     private int codeDigits;
     private long codeExpireMillis;
     private List<String> rewardCommands;
@@ -62,6 +75,8 @@ public class NovarisEslePlugin extends JavaPlugin {
 
         this.codesFile = new File(baseDir, "link_codes.json");
         this.linksFile = new File(baseDir, "links.json");
+        this.discordToken = getConfig().getString("discord-token", "").trim();
+        this.linkChannelId = getConfig().getString("link-channel-id", "").trim();
         this.codeDigits = Math.max(4, Math.min(10, getConfig().getInt("code-digits", 6)));
         this.codeExpireMillis = Math.max(30, getConfig().getInt("code-expire-seconds", 300)) * 1000L;
         this.rewardCommands = getConfig().getStringList("reward-commands");
@@ -151,13 +166,15 @@ public class NovarisEslePlugin extends JavaPlugin {
         }
 
         String code = generateNumericCode(codesObj, codeDigits);
+        String uuidStr = player.getUniqueId().toString();
         JsonObject codeEntry = new JsonObject();
         codeEntry.addProperty("mcName", player.getName());
-        codeEntry.addProperty("uuid", player.getUniqueId().toString());
+        codeEntry.addProperty("uuid", uuidStr);
         codeEntry.addProperty("createdAt", now);
         codesObj.add(code, codeEntry);
 
         writeJsonObject(codesFile, codesObj);
+        publishCodeToDiscordChannel(code, player.getName(), uuidStr, now);
 
         Bukkit.getScheduler().runTask(this, () -> {
             if (!player.isOnline()) return;
@@ -226,6 +243,8 @@ public class NovarisEslePlugin extends JavaPlugin {
             writeJsonObject(codesFile, codesObj);
         }
 
+        deletePlayerLinkMessagesInDiscord(player.getName());
+
         if (linkedDiscordId == null && !removedPendingCode) {
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!player.isOnline()) return;
@@ -259,6 +278,81 @@ public class NovarisEslePlugin extends JavaPlugin {
                 }
             }
         });
+    }
+
+    private void publishCodeToDiscordChannel(String code, String mcName, String uuid, long createdAt) {
+        if (discordToken.isEmpty() || linkChannelId.isEmpty()) {
+            return;
+        }
+        try {
+            JsonObject payloadObj = new JsonObject();
+            payloadObj.addProperty("code", code);
+            payloadObj.addProperty("mcName", mcName);
+            payloadObj.addProperty("uuid", uuid);
+            payloadObj.addProperty("createdAt", createdAt);
+
+            String content = "[NOVARIS_LINK] `" + GSON.toJson(payloadObj).replace("\n", "").replace("\r", "") + "`";
+            JsonObject body = new JsonObject();
+            body.addProperty("content", content);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages"))
+                    .header("Authorization", "Bot " + discordToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(10))
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                getLogger().warning("Discord kanalina kod gonderilemedi (HTTP " + response.statusCode() + "): " + response.body());
+            }
+        } catch (Exception e) {
+            getLogger().warning("Discord API kod gonderim hatasi: " + e.getMessage());
+        }
+    }
+
+    private void deletePlayerLinkMessagesInDiscord(String mcName) {
+        if (discordToken.isEmpty() || linkChannelId.isEmpty()) {
+            return;
+        }
+        try {
+            HttpRequest getReq = HttpRequest.newBuilder()
+                    .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages?limit=50"))
+                    .header("Authorization", "Bot " + discordToken)
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> getRes = httpClient.send(getReq, HttpResponse.BodyHandlers.ofString());
+            if (getRes.statusCode() < 200 || getRes.statusCode() >= 300) {
+                return;
+            }
+
+            JsonElement parsed = JsonParser.parseString(getRes.body());
+            if (!parsed.isJsonArray()) return;
+            JsonArray messages = parsed.getAsJsonArray();
+
+            for (JsonElement el : messages) {
+                if (!el.isJsonObject()) continue;
+                JsonObject msgObj = el.getAsJsonObject();
+                String msgId = msgObj.has("id") ? msgObj.get("id").getAsString() : "";
+                String content = msgObj.has("content") ? msgObj.get("content").getAsString() : "";
+                if (msgId.isEmpty() || !content.startsWith("[NOVARIS_LINK]")) continue;
+
+                if (content.toLowerCase().contains("\"mcname\":\"" + mcName.toLowerCase() + "\"")) {
+                    HttpRequest delReq = HttpRequest.newBuilder()
+                            .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages/" + msgId))
+                            .header("Authorization", "Bot " + discordToken)
+                            .timeout(Duration.ofSeconds(10))
+                            .DELETE()
+                            .build();
+                    httpClient.send(delReq, HttpResponse.BodyHandlers.discarding());
+                }
+            }
+        } catch (Exception e) {
+            getLogger().warning("Discord kanal mesaj silme hatasi: " + e.getMessage());
+        }
     }
 
     private String generateNumericCode(JsonObject existing, int digits) {
