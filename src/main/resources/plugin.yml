@@ -1,0 +1,26 @@
+name: NovarisEsle
+version: 1.0.0
+main: com.novariscraft.esle.NovarisEslePlugin
+api-version: '1.21'
+author: NovarisCraft
+description: NovarisCraft Hesap Esleme Eklentisi
+
+commands:
+  esle:
+    description: Discord hesabinizi eslemek icin rakam kodu uretir
+    usage: /esle
+    aliases: [eşle]
+    permission: novarisesle.use
+  eslakaldir:
+    description: Mevcut Discord hesap eslemesini kaldirir
+    usage: /eslakaldir
+    aliases: [eşlakaldır, eslekaldir]
+    permission: novarisesle.use
+
+permissions:
+  novarisesle.use:
+    description: /esle ve /eslakaldir komutlarini kullanma yetkisi
+    default: true
+  novarisesle.admin:
+    description: Yonetici komutlari
+    default: op
