@@ -31,7 +31,7 @@ public class NovarisEslePlugin extends JavaPlugin {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final Map<String, Long> notifiedLinks = new ConcurrentHashMap<>();
+    private final Map<String, String> notifiedLinks = new ConcurrentHashMap<>();
     private File codesFile;
     private File linksFile;
     private int codeDigits;
