@@ -338,20 +338,114 @@ public class NovarisEslePlugin extends JavaPlugin {
                 JsonObject msgObj = el.getAsJsonObject();
                 String msgId = msgObj.has("id") ? msgObj.get("id").getAsString() : "";
                 String content = msgObj.has("content") ? msgObj.get("content").getAsString() : "";
-                if (msgId.isEmpty() || !content.startsWith("[NOVARIS_LINK]")) continue;
+                if (msgId.isEmpty() || (!content.startsWith("[NOVARIS_LINK]") && !content.startsWith("[NOVARIS_LINKED]"))) {
+                    continue;
+                }
 
                 if (content.toLowerCase().contains("\"mcname\":\"" + mcName.toLowerCase() + "\"")) {
-                    HttpRequest delReq = HttpRequest.newBuilder()
-                            .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages/" + msgId))
-                            .header("Authorization", "Bot " + discordToken)
-                            .timeout(Duration.ofSeconds(10))
-                            .DELETE()
-                            .build();
-                    httpClient.send(delReq, HttpResponse.BodyHandlers.discarding());
+                    deleteDiscordMessage(msgId);
                 }
             }
         } catch (Exception e) {
             getLogger().warning("Discord kanal mesaj silme hatasi: " + e.getMessage());
+        }
+    }
+
+    private void deleteDiscordMessage(String msgId) {
+        if (discordToken.isEmpty() || linkChannelId.isEmpty() || msgId == null || msgId.isEmpty()) {
+            return;
+        }
+        try {
+            HttpRequest delReq = HttpRequest.newBuilder()
+                    .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages/" + msgId))
+                    .header("Authorization", "Bot " + discordToken)
+                    .timeout(Duration.ofSeconds(10))
+                    .DELETE()
+                    .build();
+            httpClient.send(delReq, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void syncCompletedLinksFromDiscordChannel(JsonObject linksObj) {
+        if (discordToken.isEmpty() || linkChannelId.isEmpty()) {
+            return;
+        }
+        try {
+            HttpRequest getReq = HttpRequest.newBuilder()
+                    .uri(URI.create(DISCORD_API_BASE + "/channels/" + linkChannelId + "/messages?limit=50"))
+                    .header("Authorization", "Bot " + discordToken)
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> getRes = httpClient.send(getReq, HttpResponse.BodyHandlers.ofString());
+            if (getRes.statusCode() < 200 || getRes.statusCode() >= 300) {
+                getLogger().warning("Discord kanal mesajlari okunamadi (HTTP " + getRes.statusCode() + "): " + getRes.body());
+                return;
+            }
+
+            JsonElement parsed = JsonParser.parseString(getRes.body());
+            if (!parsed.isJsonArray()) return;
+            JsonArray messages = parsed.getAsJsonArray();
+
+            JsonObject byMinecraft = linksObj.has("byMinecraft") && linksObj.get("byMinecraft").isJsonObject()
+                    ? linksObj.getAsJsonObject("byMinecraft")
+                    : new JsonObject();
+            JsonObject byDiscord = linksObj.has("byDiscord") && linksObj.get("byDiscord").isJsonObject()
+                    ? linksObj.getAsJsonObject("byDiscord")
+                    : new JsonObject();
+
+            boolean changed = false;
+
+            for (JsonElement el : messages) {
+                if (!el.isJsonObject()) continue;
+                JsonObject msgObj = el.getAsJsonObject();
+                String msgId = msgObj.has("id") ? msgObj.get("id").getAsString() : "";
+                String content = msgObj.has("content") ? msgObj.get("content").getAsString() : "";
+                if (!content.startsWith("[NOVARIS_LINKED]")) continue;
+
+                int firstTick = content.indexOf('`');
+                int lastTick = content.lastIndexOf('`');
+                if (firstTick < 0 || lastTick <= firstTick) continue;
+
+                String rawJson = content.substring(firstTick + 1, lastTick);
+                JsonObject payload = JsonParser.parseString(rawJson).getAsJsonObject();
+
+                String mcName = payload.has("mcName") ? payload.get("mcName").getAsString().trim() : "";
+                String discordId = payload.has("discordId") ? payload.get("discordId").getAsString().trim() : "";
+                long linkedAt = payload.has("linkedAt") && payload.get("linkedAt").isJsonPrimitive()
+                        ? payload.get("linkedAt").getAsLong()
+                        : System.currentTimeMillis();
+                String uuidVal = payload.has("uuid") ? payload.get("uuid").getAsString() : "";
+
+                if (mcName.isEmpty() || discordId.isEmpty()) continue;
+
+                String mcKey = mcName.toLowerCase();
+                byMinecraft.addProperty(mcKey, discordId);
+
+                JsonObject dObj = new JsonObject();
+                dObj.addProperty("mcName", mcName);
+                dObj.addProperty("mcKey", mcKey);
+                dObj.addProperty("uuid", uuidVal);
+                dObj.addProperty("linkedAt", linkedAt);
+                byDiscord.add(discordId, dObj);
+
+                linksObj.add("byMinecraft", byMinecraft);
+                linksObj.add("byDiscord", byDiscord);
+                changed = true;
+
+                Player onlinePlayer = Bukkit.getPlayerExact(mcName);
+                if (onlinePlayer != null && onlinePlayer.isOnline()) {
+                    deleteDiscordMessage(msgId);
+                }
+            }
+
+            if (changed) {
+                writeJsonObject(linksFile, linksObj);
+            }
+        } catch (Exception e) {
+            getLogger().warning("Discord kanal esleme okuma hatasi: " + e.getMessage());
         }
     }
 
@@ -368,8 +462,10 @@ public class NovarisEslePlugin extends JavaPlugin {
         return String.valueOf(min + RANDOM.nextInt(max - min));
     }
 
-    private void pollCompletedLinks() {
+    private synchronized void pollCompletedLinks() {
         JsonObject linksObj = readJsonObject(linksFile, "{\"byDiscord\":{},\"byMinecraft\":{}}");
+        syncCompletedLinksFromDiscordChannel(linksObj);
+
         if (!linksObj.has("byMinecraft") || !linksObj.get("byMinecraft").isJsonObject()) {
             return;
         }
